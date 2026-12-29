@@ -1,7 +1,10 @@
 import os
 import tempfile
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 
 # Importing the ASGI entry point should not put test data in the working tree.
@@ -10,7 +13,7 @@ os.environ["ISSUEFLOW_DB"] = str(Path(_boot.name) / "boot.sqlite")
 os.environ["ISSUEFLOW_DEMO"] = "0"
 
 from fastapi.testclient import TestClient
-from app import create_app
+from app import connect, create_app
 
 
 class TestIssueFlow(unittest.TestCase):
@@ -104,6 +107,79 @@ class TestIssueFlow(unittest.TestCase):
         detail = self.client.get(f"/api/issues/{item['id']}").json()
         self.assertEqual(detail["version"],2)
         self.assertEqual(len(detail["history"]),2)
+
+    def read_with_interleaved_write(self, path, before_query, write):
+        """Force a write between two response queries with WAL readers enabled."""
+        with closing(sqlite3.connect(self.db)) as c:
+            self.assertEqual(c.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+
+        fired = False
+
+        class InterleavingConnection:
+            def __init__(self, db):
+                self.connection = connect(db)
+
+            def __enter__(self):
+                self.connection.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.connection.__exit__(*args)
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def execute(self, sql, *args):
+                nonlocal fired
+                if not fired and sql.startswith(before_query):
+                    fired = True
+                    write()
+                return self.connection.execute(sql, *args)
+
+        with patch("app.connect", side_effect=InterleavingConnection):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(fired, "The write must occur between the response queries")
+        return response.json()
+
+    def test_list_count_and_items_share_snapshot(self):
+        original = self.create()
+        result = self.read_with_interleaved_write(
+            "/api/issues", "SELECT * FROM issues", lambda: self.create(title="New issue")
+        )
+        self.assertEqual(result["total"], 1)
+        self.assertEqual([item["id"] for item in result["items"]], [original["id"]])
+        self.assertEqual(self.client.get("/api/issues").json()["total"], 2)
+
+    def test_dashboard_counts_and_activity_share_snapshot(self):
+        original = self.create()
+        result = self.read_with_interleaved_write(
+            "/api/dashboard", "SELECT priority,COUNT(*)",
+            lambda: self.create(title="New critical issue", priority="Critical"),
+        )
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(sum(result["by_status"].values()), 1)
+        self.assertEqual(sum(result["by_priority"].values()), 1)
+        self.assertEqual(result["unresolved_critical"], 0)
+        self.assertEqual([event["issue_id"] for event in result["recent_activity"]], [original["id"]])
+        self.assertEqual(self.client.get("/api/dashboard").json()["unresolved_critical"], 1)
+
+    def test_issue_version_and_history_share_snapshot(self):
+        original = self.create()
+
+        def edit_issue():
+            self.assertEqual(self.edit(original, status="Resolved").status_code, 200)
+
+        path = f"/api/issues/{original['id']}"
+        result = self.read_with_interleaved_write(
+            path, "SELECT id,action,changes,created_at FROM events", edit_issue
+        )
+        self.assertEqual(result["version"], 1)
+        self.assertEqual(result["status"], "Open")
+        self.assertEqual([event["action"] for event in result["history"]], ["created"])
+        updated = self.client.get(path).json()
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(updated["history"][0]["action"], "updated")
 
     def test_persistence_and_idempotent_seed(self):
         item = self.create()

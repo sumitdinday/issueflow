@@ -53,7 +53,7 @@ SQLite
 ```
 
 - **Frontend:** responsive sidebar, accessible form labels and native dialog, status badges, data-driven dashboard and server-side filtered table. Render untrusted issue text as escaped HTML and encode search parameters.
-- **Backend:** structured REST endpoints, constrained fields and enum values, parameterized SQL, read/write database connection per operation, foreign keys, and transaction-scoped event logging. `BEGIN IMMEDIATE` serializes edits before validating their optimistic version, so the issue and audit event are committed together.
+- **Backend:** structured REST endpoints, constrained fields and enum values, parameterized SQL, read/write database connection per operation, foreign keys, and transaction-scoped event logging. `BEGIN IMMEDIATE` serializes edits before validating their optimistic version, so the issue and audit event are committed together. Multi-query read endpoints use an explicit SQLite read transaction to keep a response's counts, rows and history on the same snapshot.
 - **Storage:** SQLite for a dependency-free local database. The status/priority and event indexes support typical board filtering and history queries. Free-text search uses escaped LIKE patterns; a full-text index could improve performance for larger boards.
 
 ### API overview
@@ -83,7 +83,7 @@ See the OpenAPI docs for the complete update model: PUT is a full update, requir
 python -m unittest discover -s tests -v
 ```
 
-The automated API suite verifies creation, validation, persistence, search and filtering, pagination, dashboard aggregates, audit history, 404s, and stale/concurrent edits. Tests use temporary databases (not your workspace).
+The automated API suite verifies creation, validation, persistence, search and filtering, pagination, dashboard aggregates, audit history, 404s, and stale/concurrent edits. Deterministic regression tests interleave a second write between response queries to verify snapshot consistency. Tests use temporary databases (not your workspace).
 
 For the optional end-to-end browser smoke test:
 

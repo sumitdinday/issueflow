@@ -42,6 +42,15 @@ def transaction(db):
         c.close()
 
 
+@contextmanager
+def read_transaction(db):
+    """Keep multi-query responses on one consistent SQLite snapshot."""
+    with transaction(db) as c:
+        # sqlite3 does not begin a transaction automatically for SELECT.
+        c.execute("BEGIN")
+        yield c
+
+
 def log(c, issue_id, action, changes):
     c.execute(
         "INSERT INTO events(issue_id,action,changes,created_at) VALUES(?,?,?,?)",
@@ -160,14 +169,14 @@ def create_app(db_path=None, seed=None):
             "oldest": "created_at ASC, id ASC",
             "priority": "CASE priority WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END,updated_at DESC,id DESC",
         }[sort]
-        with transaction(db) as c:
+        with read_transaction(db) as c:
             total = c.execute("SELECT COUNT(*) FROM issues" + where, args).fetchone()[0]
             rows = c.execute("SELECT * FROM issues" + where + " ORDER BY " + order + " LIMIT ? OFFSET ?", [*args, limit, offset]).fetchall()
         return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
 
     @app.get("/api/dashboard")
     def dashboard():
-        with transaction(db) as c:
+        with read_transaction(db) as c:
             by_status = {s: 0 for s in STATUS}
             by_priority = {p: 0 for p in PRIORITY}
             for r in c.execute("SELECT status,COUNT(*) AS count FROM issues GROUP BY status"):
@@ -193,7 +202,7 @@ def create_app(db_path=None, seed=None):
 
     @app.get("/api/issues/{issue_id}")
     def detail(issue_id:int):
-        with transaction(db) as c:
+        with read_transaction(db) as c:
             item = issue_row(c, issue_id)
             rows = c.execute("SELECT id,action,changes,created_at FROM events WHERE issue_id=? ORDER BY id DESC",(issue_id,)).fetchall()
             item["history"]=[{**dict(r),"changes":json.loads(r["changes"])} for r in rows]
