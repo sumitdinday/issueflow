@@ -1,6 +1,6 @@
 "use strict";
 const byId = id => document.getElementById(id);
-const state = {offset:0, limit:10, total:0, editing:null, view:"dashboard", request:0};
+const state = {offset:0, limit:10, total:0, editing:null, view:"dashboard", request:0, detailRequest:0};
 const fields = ["title","description","status","priority","severity","assignee","component"];
 const form = byId("issue-form"), dialog = byId("editor");
 const statuses = {"Open":"open","In progress":"progress","In review":"review","Resolved":"resolved"};
@@ -67,10 +67,16 @@ function edit(item){
  dialog.showModal();form.elements.title.focus();
 }
 async function openIssue(id){
- try{edit(await api("issues/"+id))}catch(e){show(byId("error"),e.message)}
+ // Only the latest editor intent can render an issue or report its failure.
+ const seq=++state.detailRequest;
+ try{
+  const item=await api("issues/"+id);
+  if(seq!==state.detailRequest)return;
+  show(byId("error"),"");edit(item);
+ }catch(e){if(seq===state.detailRequest)show(byId("error"),e.message)}
 }
 byId("issues").addEventListener("click",e=>{const b=e.target.closest("[data-id]");if(b)openIssue(b.dataset.id)});
-byId("new-issue").onclick=()=>edit(null);
+byId("new-issue").onclick=()=>{++state.detailRequest;edit(null)};
 for(const id of ["cancel","close"])byId(id).onclick=()=>dialog.close();
 form.addEventListener("submit",async e=>{
  e.preventDefault();const data=Object.fromEntries(fields.map(f=>[f,form.elements[f].value]));

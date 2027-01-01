@@ -81,9 +81,10 @@ See the OpenAPI docs for the complete update model: PUT is a full update, requir
 
 ```bash
 python -m unittest discover -s tests -v
+node --test tests/test_editor_races.js
 ```
 
-The automated API suite verifies creation, validation, persistence, search and filtering, pagination, dashboard aggregates, audit history, 404s, and stale/concurrent edits. Deterministic regression tests interleave a second write between response queries to verify snapshot consistency. Tests use temporary databases (not your workspace).
+The automated API suite verifies creation, validation, persistence, search and filtering, pagination, dashboard aggregates, audit history, 404s, and stale/concurrent edits. Deterministic regression tests interleave a second write between response queries to verify snapshot consistency. Tests use temporary databases (not your workspace). The dependency-free Node tests exercise the actual browser event handlers with controlled asynchronous responses, verifying that a slow issue-detail request cannot overwrite a newer selection or unsaved new-issue draft, and stale errors are ignored. Run them with Node.js 20+.
 
 For the optional end-to-end browser smoke test:
 
